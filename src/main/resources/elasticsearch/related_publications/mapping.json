@@ -227,10 +227,12 @@
 					"type": "object",
 					"properties": {
 						"de": {
-							"type": "keyword"
+							"type": "keyword",
+							"copy_to": "all"
 						},
 						"en": {
-							"type": "keyword"
+							"type": "keyword",
+							"copy_to": "all"
 						}
 					}
 				}
