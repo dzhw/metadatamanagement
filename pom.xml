@@ -310,6 +310,11 @@
         </dependency>
         <dependency>
             <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-elasticsearch</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
             <artifactId>testcontainers-mongodb</artifactId>
             <scope>test</scope>
         </dependency>
@@ -643,6 +648,13 @@
                 <configuration>
                     <linkXRef>false</linkXRef>
                     <printFailingErrors>true</printFailingErrors>
+                    <!-- generated code (QueryDSL Q-classes, translations) is registered as source root
+                         by build-helper-maven-plugin, but must not be analyzed -->
+                    <excludeRoots>
+                        <excludeRoot>${project.build.directory}/generated-sources/java</excludeRoot>
+                        <excludeRoot>${project.build.directory}/generated-sources/translations</excludeRoot>
+                        <excludeRoot>${project.build.directory}/generated-sources/annotations</excludeRoot>
+                    </excludeRoots>
                 </configuration>
             </plugin>
             <plugin>

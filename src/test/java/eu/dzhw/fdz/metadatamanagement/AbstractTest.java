@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.javers.core.Javers;
 import org.javers.repository.jql.QueryBuilder;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
@@ -12,6 +13,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.web.WebAppConfiguration;
+import org.testcontainers.elasticsearch.ElasticsearchContainer;
 import org.testcontainers.mongodb.MongoDBContainer;
 import org.testcontainers.utility.DockerImageName;
 
@@ -104,9 +106,38 @@ public abstract class AbstractTest {
       MONGO.start(); // one container for the whole test run
   }
 
+  /**
+   * Same version as in docker-compose.yml. Security is disabled, the client talks plain http.
+   */
+  private static final ElasticsearchContainer ELASTICSEARCH = new ElasticsearchContainer(
+      DockerImageName.parse("docker.elastic.co/elasticsearch/elasticsearch:8.19.6"))
+          .withEnv("xpack.security.enabled", "false")
+          .withEnv("discovery.type", "single-node")
+          .withEnv("ES_JAVA_OPTS", "-Xms512m -Xmx512m");
+
+  static {
+      ELASTICSEARCH.start(); // one container for the whole test run
+  }
+
+  /**
+   * The indices are created once per test run (ElasticsearchIndicesInitializer is not active in
+   * the unittest profile).
+   */
+  private static boolean indicesCreated = false;
+
   @DynamicPropertySource
   static void mongoProperties(DynamicPropertyRegistry registry) {
       registry.add("spring.mongodb.uri", () -> MONGO.getReplicaSetUrl("metadatenmanagement"));
+      registry.add("spring.elasticsearch.rest.uris[0]",
+          () -> "http://" + ELASTICSEARCH.getHttpHostAddress());
+  }
+
+  @BeforeEach
+  public void ensureElasticsearchIndicesExist() {
+    if (!indicesCreated) {
+      elasticsearchAdminService.recreateAllIndices().join();
+      indicesCreated = true;
+    }
   }
 
   @AfterEach
@@ -120,6 +151,8 @@ public abstract class AbstractTest {
     assertEquals(0, this.relatedPublicationRepository.count());
     assertEquals(0, this.conceptRepository.count());
     assertEquals(0, this.taskRepository.count());
+    // TODO re-enable both Elasticsearch checks once all Elasticsearch tests are enabled again and
+    // every test cleans up its queue items and documents
     // assertEquals(0, this.elasticsearchUpdateQueueItemRepository.count());
     assertEquals(0, this.daraUpdateQueueItemRepository.count());
     assertEquals(0, this.javers.findSnapshots(QueryBuilder.anyDomainObject().build()).size());
