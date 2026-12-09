@@ -2,6 +2,7 @@ package eu.dzhw.fdz.metadatamanagement.ordermanagement.rest;
 
 import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.equalTo;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -13,15 +14,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.util.ArrayList;
 import java.util.Set;
 
+import org.bson.Document;
+import org.bson.types.ObjectId;
 import org.javers.common.collections.Lists;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import eu.dzhw.fdz.metadatamanagement.AbstractTest;
 import eu.dzhw.fdz.metadatamanagement.common.domain.I18nString;
@@ -45,6 +52,11 @@ public class OrderResourceTest extends AbstractTest {
 
   @Autowired
   private OrderRepository orderRepository;
+
+  @Autowired
+  private MongoTemplate mongoTemplate;
+
+  private final ObjectMapper jsonMapper = new ObjectMapper();
 
   private MockMvc mockMvc;
 
@@ -180,6 +192,93 @@ public class OrderResourceTest extends AbstractTest {
         .perform(post("/api/orders").contentType(MediaType.APPLICATION_JSON)
             .content(TestUtil.convertObjectToJsonBytes(order)))
         .andExpect(status().isCreated());
+  }
+
+  @Test
+  public void shouldStoreEnglishApprovedUsageForEnglishOrder() throws Exception {
+    String orderId = postOrderWithMultilingualApprovedUsage("en");
+
+    assertStoredApprovedUsage(orderId, "Teaching");
+    mockMvc.perform(get(UPDATE_ORDER_URL + orderId)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.products[0].dataPackage.approvedUsage", is("Teaching")));
+  }
+
+  @Test
+  public void shouldStoreGermanApprovedUsageForGermanOrder() throws Exception {
+    String orderId = postOrderWithMultilingualApprovedUsage("de");
+
+    assertStoredApprovedUsage(orderId, "Lehre");
+    mockMvc.perform(get(UPDATE_ORDER_URL + orderId)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.products[0].dataPackage.approvedUsage", is("Lehre")));
+  }
+
+  @Test
+  public void shouldLocalizeApprovedUsageOnUpdate() throws Exception {
+    Order order = orderRepository.save(createOrder());
+    order.getProducts().add(createProduct(order.getId()));
+    order.setLanguageKey("en");
+
+    mockMvc
+        .perform(put(UPDATE_ORDER_URL + order.getId()).contentType(MediaType.APPLICATION_JSON)
+            .content(withMultilingualApprovedUsage(order, "Lehre", "")))
+        .andExpect(status().isOk());
+
+    // empty English text falls back to German (state after the approvedUsage migration)
+    assertStoredApprovedUsage(order.getId(), "Lehre");
+  }
+
+  @Test
+  public void shouldRejectNestedApprovedUsage() throws Exception {
+    Order order = createOrder();
+    order.getProducts().add(createProduct("gra2005"));
+    ObjectNode json = (ObjectNode) jsonMapper.readTree(TestUtil.convertObjectToJsonBytes(order));
+    ObjectNode approvedUsage = jsonMapper.createObjectNode();
+    approvedUsage.putObject("de").put("nested", "Lehre");
+    ((ObjectNode) json.get("products").get(0).get("dataPackage")).set("approvedUsage",
+        approvedUsage);
+
+    mockMvc.perform(post("/api/orders").contentType(MediaType.APPLICATION_JSON)
+        .content(jsonMapper.writeValueAsBytes(json))).andExpect(status().isBadRequest());
+    assertThat(orderRepository.count(), is(0L));
+  }
+
+  private String postOrderWithMultilingualApprovedUsage(String languageKey) throws Exception {
+    Order order = createOrder();
+    order.setLanguageKey(languageKey);
+    order.getProducts().add(createProduct("gra2005"));
+
+    mockMvc.perform(post("/api/orders").contentType(MediaType.APPLICATION_JSON)
+        .content(withMultilingualApprovedUsage(order, "Lehre", "Teaching")))
+        .andExpect(status().isCreated());
+
+    return orderRepository.findAll().get(0).getId();
+  }
+
+  /**
+   * Serialize the order like the shopping cart does: approvedUsage of the data package is sent as
+   * German/English object instead of a plain string.
+   */
+  private byte[] withMultilingualApprovedUsage(Order order, String de, String en)
+      throws Exception {
+    ObjectNode json = (ObjectNode) jsonMapper.readTree(TestUtil.convertObjectToJsonBytes(order));
+    ObjectNode approvedUsage = jsonMapper.createObjectNode().put("de", de).put("en", en);
+    ((ObjectNode) json.get("products").get(0).get("dataPackage")).set("approvedUsage",
+        approvedUsage);
+    return jsonMapper.writeValueAsBytes(json);
+  }
+
+  private void assertStoredApprovedUsage(String orderId, String expected) {
+    assertThat(orderRepository.findById(orderId).get().getProducts().get(0).getDataPackage()
+        .getApprovedUsage(), is(expected));
+
+    // the raw MongoDB document must contain a plain string, the translations are transient
+    // generated ids are stored as ObjectId
+    Document stored = mongoTemplate.getCollection("orders")
+        .find(new Document("_id", new ObjectId(orderId))).first();
+    Document dataPackage = (Document) stored.getList("products", Document.class).get(0)
+        .get("dataPackage");
+    assertThat(dataPackage.get("approvedUsage"), is(expected));
+    assertThat(dataPackage.containsKey("approvedUsageTranslations"), is(false));
   }
 
   private Order createOrder() {
