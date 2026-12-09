@@ -4,7 +4,6 @@
 )[![codecov](https://codecov.io/gh/dzhw/metadatamanagement/branch/development/graph/badge.svg)](https://codecov.io/gh/dzhw/metadatamanagement)[![Mergify Status](https://gh.mergify.io/badges/dzhw/metadatamanagement.png?style=cut)](https://mergify.io)
 [![DOI](https://zenodo.org/badge/39431147.svg)](https://zenodo.org/badge/latestdoi/39431147)
 
-[![Sauce Test Status](https://app.saucelabs.com/browser-matrix/andydaniel.svg?cachebuster=1234)](https://app.saucelabs.com/u/andydaniel)
 # Metadatamanagement (MDM)
 
 The MDM holds the metadata of the data packages which are available in our Research Data Center [FDZ](https://fdz.dzhw.eu). It enables researchers to browse our data packages before signing a contract for using the data. 
@@ -18,9 +17,10 @@ Please checkout the development branch before starting to code and create a new 
 
 Before you can build this project, you must install and configure the following dependencies on your machine:
 
-1.  Java: You need to install java 15 sdk on your system. On Ubuntu you should use [SDKMAN!][] (`sdk install java 15.0.2.hs-adpt`)
+1.  Java: You need to install a Java 25 JDK on your system (enforced by the Maven build). On Ubuntu you should use [SDKMAN!][] (`sdk install java 25-tem`)
 2.  Maven: You need to install maven 3.6.1 or above on your system. On Ubuntu you should use [SDKMAN!][] (`sdk install maven`)
-3.  [Node.js][]: Node.js 16 and npm (coming with node.js) are required as well. On Ubuntu you should install node using [NVM][] (`nvm install v16`)
+3.  [Node.js][]: Node.js 16.14+ (or 18) and npm (coming with node.js) are required as well (the frontend uses Angular 16, CI builds with Node.js 16). On Ubuntu you should install node using [NVM][] (`nvm install v16`)
+4.  Docker: a running Docker daemon is required for `docker-compose` and for the unit tests (see [Running the tests](#running-the-tests)).
 
 On Windows, `patch.exe` has to exist in the PATH. It is distributed as part of git bash, or can be downloaded manually from [GnuWin32][].
 
@@ -31,10 +31,16 @@ mkdir -p data/elasticsearch/data data/mongodb/db
 ```
 Otherwise your Docker Host will attempt to change permissions on the directories and fail.
 
-Use `docker-compose up` to create all containers initially. MongoDB and Elasticsearch will be listening on their default ports. MailDev will show all locally sent email on 8081 and the identity-provider can be setup on port 8082. Any time after that use either `docker-compose up` or `docker-compose start`.
+Use `docker-compose up` to create all containers initially. MongoDB and Elasticsearch will be listening on their default ports. MailDev will show all locally sent email on 8081. (The `identity-provider` container on port 8082 is not used by the application anymore; authentication is handled by the MDM backend itself.) Any time after that use either `docker-compose up` or `docker-compose start`.
+
+Elasticsearch runs in version 8.19 with security enabled. The application connects as user `elastic`
+with the password from the environment variable `ELASTIC_PASSWORD` (default: `changeme`, see
+`src/main/resources/config/application-local.yml`). If you set `ELASTIC_PASSWORD`, use the same value
+for `docker-compose up` and for `mvn spring-boot:run`.
 
 In case elasticsearch does not start successfully, you might need to increase its memory limit
-`mem_limit: 512m`, e.g. to `1024` (this change required removing and re-building the container).
+`deploy.resources.limits.memory` in `docker-compose.yml` (currently `1024m`). This change requires
+removing and re-creating the container.
 
 You can get a MongoDB dump and restore it locally. The `dump` directory in the project is mounted
 read-only into the MongoDB container at `/dump`:
@@ -75,29 +81,46 @@ mvn spring-boot:run
 
 In order for all external services to work on your local machine, you need to set the following environment variables
 when starting the Spring Boot application:
-* `DARA_ENDPOINT` (regular endpoint for registering projects)
-* `DARA_USERNAME`
-* `DARA_PASSWORD`
-* `DARA_PID_ENDPOINT` (endpoint for registering variables)
+* `DATACITE_ENDPOINT` (DataCite REST API, used for registering the DOIs of data and analysis packages)
+* `DATACITE_USERNAME`
+* `DATACITE_PASSWORD`
+* `DARA_PID_ENDPOINT` (da|ra PID service, used for registering variable PIDs; disabled in production)
 * `DARA_PID_USERNAME`
 * `DARA_PID_PASSWORD`
 
 Starting the application from the command line would look like this:
 ```sh
-DARA_ENDPOINT="https://dara.service/projects/" \
-DARA_USERNAME="bob" \
-DARA_PASSWORD="secret" \
+DATACITE_ENDPOINT="https://api.test.datacite.org" \
+DATACITE_USERNAME="bob" \
+DATACITE_PASSWORD="secret" \
 DARA_PID_ENDPOINT="https://dara.service/variables/" \
 DARA_PID_USERNAME="alice" \
 DARA_PID_PASSWORD="pid-secret" \
     mvn spring-boot:run
 ```
-Use `sensitive-variables.tf` to fill in the **correct credentials**.
+Use `sensitive_variables.tf` to fill in the **correct credentials**.
 
 If you run the backend on your machine for the first time, or you have restored a
 mongodb dump, then you need to setup/reindex the elasticsearch indices. Therefore, login as admin to the application,
 go to `Administration` on the left, navigate to `External Services` and then
 click the red button `Reindex` for the Elasticsearch service. Reindexing can take up to 1 hour.
+
+## Running the tests
+
+The backend unit tests start their own MongoDB (`mongo:8.3`) and Elasticsearch (`8.19.6`) containers
+via [Testcontainers](https://testcontainers.com) (see `src/test/java/eu/dzhw/fdz/metadatamanagement/AbstractTest.java`),
+so a running Docker daemon is required. The `docker-compose` services do not need to be running.
+
+    mvn test
+
+The default Maven profile `local` skips PMD, JaCoCo and the frontend build. To run the same checks
+as the CI pipeline use a CI profile (see [Building for the dev environment](#building-for-the-dev-environment)):
+
+    mvn -Pdev clean verify
+
+The JaCoCo coverage report is written to `target/test-results/coverage/jacoco/`. PMD ignores generated
+sources (`target/generated-sources`, e.g. QueryDSL classes). Coverage is uploaded to Codecov only by the
+`Build and Deploy` workflow, i.e. for the branches `development`, `test` and `master`.
 
 ## Maintaining ELSST
 
@@ -131,24 +154,36 @@ Manual verification:
 3. Check that DataCite metadata for a data package with ELSST keywords contains the current
    ELSST URLs.
 
-If you want to build a docker image for the metadatamanagement server app you can run
+## Building a docker image
 
-    mvn deploy
+The docker image for the metadatamanagement server app is built during the Maven `install` phase
+(requires a running Docker daemon), e.g.
 
-This image can be run with all its dependent containers by
+    mvn -Pdev clean install
+
+Do not run `mvn deploy` locally: it publishes the artifact to GitHub Packages and pushes the image to
+the AWS container registry.
+
+`docker-compose-app.yml` is meant to run a locally built image (profile `local-minified`) together with
+all its dependent containers:
 
     docker-compose -f docker-compose.yml -f docker-compose-app.yml up -d --build
 
+Note: the `local-minified` profile and `docker-compose-app.yml` are currently outdated (the profile
+references a non-existing Angular build configuration, and the compose file lacks the Elasticsearch
+credentials and the `DATACITE_*` variables).
+
 ## Building for the dev environment
 
-Our CI pipleline will do some automatic checks and tests and it will optimize the metadatamanagement client for the dev environment. So before pushing to Github in order to be sure you won't fail the build you should run:
+Our CI pipeline (`deploy/build.sh`) builds the project with `mvn -P<dev|test|prod> clean javadoc:javadoc install`.
+So before pushing to Github in order to be sure you won't fail the build you should run:
 
     mvn -Pdev clean verify
 
-This will concatenate and minify CSS and JavaScript files using grunt. It will also modify the `index.html` so it references
-these new files.
+This runs PMD, the unit tests (Docker required, see [Running the tests](#running-the-tests)), JaCoCo
+and the production build of the frontend (`ng build --configuration dev`, output in `src/main/webapp/dist`).
 
-We test our project continuously with the Robot Framework. Test Developers can get further info [here](https://github.com/dzhw/metadatamanagement/wiki/Robot-Framework).
+End-to-end tests were written with the Robot Framework (`src/test/robotframework`). They are not run automatically anymore (the `nightly-e2e-tests.yml` workflow is only started manually and is currently not maintained). Further info can be found [here](https://github.com/dzhw/metadatamanagement/wiki/Robot-Framework).
 
 
 ## Tweet 
@@ -208,13 +243,9 @@ For further details also see [Authentication OAuth FAQ](https://developer.twitte
 
 # Big Thanks 
 
-Cross-browser Testing Platform and Open Source :heart: Provided by [Sauce Labs][saucelabs]
-
 Continuous Integration Platform provided by [Github Actions][GithubActions]
 
-[saucelabs]: https://saucelabs.com
 [Node.js]: https://nodejs.org/
-[Grunt]: http://gruntjs.com/
 [NVM]: https://github.com/creationix/nvm
 [SDKMAN!]: http://sdkman.io/install.html
 [GithubActions]: https://github.com/dzhw/metadatamanagement/actions
