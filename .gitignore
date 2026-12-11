@@ -2,6 +2,8 @@
 # Project Specific
 ######################
 /src/main/webapp/dist
+# local copy of a frontend build, not part of the repo
+/src/main/resources/static
 
 ######################
 # Node
