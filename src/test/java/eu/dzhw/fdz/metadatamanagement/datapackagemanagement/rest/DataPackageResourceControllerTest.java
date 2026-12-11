@@ -19,7 +19,6 @@ import java.util.List;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
@@ -28,6 +27,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
+import com.fasterxml.jackson.databind.JsonNode;
+
+import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import co.elastic.clients.elasticsearch._types.query_dsl.Query;
+import co.elastic.clients.elasticsearch.core.GetResponse;
 import eu.dzhw.fdz.metadatamanagement.AbstractTest;
 import eu.dzhw.fdz.metadatamanagement.common.domain.I18nString;
 import eu.dzhw.fdz.metadatamanagement.common.domain.Person;
@@ -42,9 +46,10 @@ import eu.dzhw.fdz.metadatamanagement.projectmanagement.domain.Release;
 import eu.dzhw.fdz.metadatamanagement.projectmanagement.repository.DataAcquisitionProjectRepository;
 import eu.dzhw.fdz.metadatamanagement.searchmanagement.repository.ElasticsearchUpdateQueueItemRepository;
 import eu.dzhw.fdz.metadatamanagement.searchmanagement.service.ElasticsearchAdminService;
+import eu.dzhw.fdz.metadatamanagement.searchmanagement.service.ElasticsearchType;
+import eu.dzhw.fdz.metadatamanagement.searchmanagement.service.ElasticsearchUpdateQueueService;
 import eu.dzhw.fdz.metadatamanagement.usermanagement.security.AuthoritiesConstants;
 
-@Disabled
 public class DataPackageResourceControllerTest extends AbstractTest {
   private static final String API_DATAPACKAGE_URI = "/api/data-packages";
   private static final String API_LEGACY_URI = "/api/studies";
@@ -63,6 +68,12 @@ public class DataPackageResourceControllerTest extends AbstractTest {
 
   @Autowired
   private ElasticsearchAdminService elasticsearchAdminService;
+
+  @Autowired
+  private ElasticsearchUpdateQueueService elasticsearchUpdateQueueService;
+
+  @Autowired
+  private ElasticsearchClient elasticsearchClient;
 
   @Autowired
   private JaversService javersService;
@@ -291,6 +302,75 @@ public class DataPackageResourceControllerTest extends AbstractTest {
     mockMvc.perform(delete(API_DATAPACKAGE_URI + "/" + dataPackage.getId()))
         .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors[0].message",
             containsString("global.error.shadow-delete-not-allowed")));
+  }
+
+  @Test
+  @WithMockUser(authorities = AuthoritiesConstants.PUBLISHER)
+  public void testCreatedDataPackageIsIndexedWithMultilingualApprovedUsage() throws Exception {
+    DataAcquisitionProject project = UnitTestCreateDomainObjectUtils.buildDataAcquisitionProject();
+    dataAcquisitionProjectRepository.save(project);
+    DataPackage dataPackage = UnitTestCreateDomainObjectUtils.buildDataPackage(project.getId());
+    dataPackage.setApprovedUsage(new I18nString("Lehre", "Teaching"));
+
+    mockMvc.perform(put(API_DATAPACKAGE_URI + "/" + dataPackage.getId())
+        .content(TestUtil.convertObjectToJsonBytes(dataPackage))
+        .contentType(MediaType.APPLICATION_JSON)).andExpect(status().isCreated());
+
+    elasticsearchUpdateQueueService.processQueueItems(ElasticsearchType.data_packages);
+
+    JsonNode indexed = getIndexedDataPackage(dataPackage.getId());
+    assertThat(indexed.path("approvedUsage").path("de").asText(), equalTo("Lehre"));
+    assertThat(indexed.path("approvedUsage").path("en").asText(), equalTo("Teaching"));
+
+    // approved usage filter of the search page
+    assertThat(countDataPackages(
+        Query.of(q -> q.term(t -> t.field("approvedUsage.de").value("Lehre")))), equalTo(1L));
+    assertThat(countDataPackages(
+        Query.of(q -> q.term(t -> t.field("approvedUsage.en").value("Teaching")))), equalTo(1L));
+    // full text search
+    assertThat(countDataPackages(
+        Query.of(q -> q.match(m -> m.field("all").query("Teaching")))), equalTo(1L));
+  }
+
+  @Test
+  @WithMockUser(authorities = AuthoritiesConstants.PUBLISHER)
+  public void testUpdatedApprovedUsageIsReindexed() throws Exception {
+    DataAcquisitionProject project = UnitTestCreateDomainObjectUtils.buildDataAcquisitionProject();
+    dataAcquisitionProjectRepository.save(project);
+    DataPackage dataPackage = UnitTestCreateDomainObjectUtils.buildDataPackage(project.getId());
+    dataPackage.setApprovedUsage(new I18nString("Lehre", ""));
+
+    mockMvc.perform(put(API_DATAPACKAGE_URI + "/" + dataPackage.getId())
+        .content(TestUtil.convertObjectToJsonBytes(dataPackage))
+        .contentType(MediaType.APPLICATION_JSON)).andExpect(status().isCreated());
+    elasticsearchUpdateQueueService.processQueueItems(ElasticsearchType.data_packages);
+
+    assertThat(countDataPackages(
+        Query.of(q -> q.term(t -> t.field("approvedUsage.en").value("Teaching")))), equalTo(0L));
+
+    dataPackage.setApprovedUsage(new I18nString("Lehre", "Teaching"));
+    dataPackage.setVersion(0L);
+    mockMvc.perform(put(API_DATAPACKAGE_URI + "/" + dataPackage.getId())
+        .content(TestUtil.convertObjectToJsonBytes(dataPackage))
+        .contentType(MediaType.APPLICATION_JSON)).andExpect(status().is2xxSuccessful());
+    elasticsearchUpdateQueueService.processQueueItems(ElasticsearchType.data_packages);
+
+    assertThat(getIndexedDataPackage(dataPackage.getId()).path("approvedUsage").path("en")
+        .asText(), equalTo("Teaching"));
+    assertThat(countDataPackages(
+        Query.of(q -> q.term(t -> t.field("approvedUsage.en").value("Teaching")))), equalTo(1L));
+  }
+
+  private JsonNode getIndexedDataPackage(String id) throws IOException {
+    GetResponse<JsonNode> response = elasticsearchClient
+        .get(g -> g.index(ElasticsearchType.data_packages.name()).id(id), JsonNode.class);
+    assertThat("data package " + id + " has not been indexed", response.found(), is(true));
+    return response.source();
+  }
+
+  private long countDataPackages(Query query) throws IOException {
+    return elasticsearchClient
+        .count(c -> c.index(ElasticsearchType.data_packages.name()).query(query)).count();
   }
 
   @Test

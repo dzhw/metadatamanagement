@@ -32,7 +32,6 @@ find src/app/legacy/ -name "*.controller.js" | node utils/type-annotation-tool-c
 ✓ B src/app/legacy/administration/usermanagement/edit-user.controller.js
 ✓ B src/app/legacy/administration/usermanagement/user-management-detail.controller.js
 ✓ B src/app/legacy/administration/usermanagement/user-management.controller.js
-✓ B src/app/legacy/administration/usermanagement/user-message-dialog.controller.js
 ✓ C src/app/legacy/analysispackagemanagement/components/customdatapackage/custom-data-package.controller.js
 ✓ C src/app/legacy/analysispackagemanagement/components/datapackage/data-package.controller.js
 ✓ C src/app/legacy/analysispackagemanagement/components/externaldatapackage/external-data-package.controller.js
@@ -50,7 +49,7 @@ Processes input files and adds explicit type annotations to directive definition
 
 **Usage:**
 ```bash
-find src/app/legacy/ -name "*.js" | node type-annotation-tool-directive.js
+find src/app/legacy/ -name "*.js" | node utils/type-annotation-tool-directive.js
 ```
 
 ## type-annotation-tool-factory.js
@@ -58,7 +57,7 @@ Processes input files and adds explicit type annotations to factory definition.
 
 **Usage:**
 ```bash
-find src/app/legacy/ -name "*.js" | node type-annotation-tool-factory.js
+find src/app/legacy/ -name "*.js" | node utils/type-annotation-tool-factory.js
 ```
 
 ## type-annotation-tool-filter.js
@@ -66,7 +65,7 @@ Processes input files and adds explicit type annotations to filter definition.
 
 **Usage:**
 ```bash
-find src/app/legacy/ -name "*.js" | node type-annotation-tool-filter.js
+find src/app/legacy/ -name "*.js" | node utils/type-annotation-tool-filter.js
 ```
 
 ## type-annotation-tool-service.js
@@ -74,5 +73,5 @@ Processes input files and adds explicit type annotations to service definition.
 
 **Usage:**
 ```bash
-find src/app/legacy/ -name "*.js" | node type-annotation-tool-service.js
+find src/app/legacy/ -name "*.js" | node utils/type-annotation-tool-service.js
 ```

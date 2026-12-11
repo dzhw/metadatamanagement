@@ -11,9 +11,9 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
@@ -27,10 +27,10 @@ import eu.dzhw.fdz.metadatamanagement.projectmanagement.domain.DataAcquisitionPr
 import eu.dzhw.fdz.metadatamanagement.projectmanagement.repository.DataAcquisitionProjectRepository;
 import eu.dzhw.fdz.metadatamanagement.searchmanagement.service.ElasticsearchAdminService;
 import eu.dzhw.fdz.metadatamanagement.surveymanagement.repository.SurveyRepository;
+import eu.dzhw.fdz.metadatamanagement.usermanagement.security.AuthoritiesConstants;
 import eu.dzhw.fdz.metadatamanagement.variablemanagement.domain.Variable;
 import eu.dzhw.fdz.metadatamanagement.variablemanagement.repository.VariableRepository;
 
-@Disabled
 public class SearchResourceTest extends AbstractTest {
   @Autowired
   private WebApplicationContext wac;
@@ -70,9 +70,8 @@ public class SearchResourceTest extends AbstractTest {
   }
 
   @Test
+  @WithMockUser(authorities = AuthoritiesConstants.ADMIN)
   public void testRecreateAllIndices() throws Exception {
-    UnitTestUserManagementUtils.login("admin", "admin");
-
     // test recreation of all elasticsearch indices
     mockMvc.perform(post("/api/search/recreate"))
       .andExpect(status().isOk());
@@ -92,8 +91,8 @@ public class SearchResourceTest extends AbstractTest {
   }
 
   @Test
+  @WithMockUser(authorities = AuthoritiesConstants.ADMIN)
   public void testRecreateIndicesWithExistingVariablesAndSurveys() throws Exception {
-    UnitTestUserManagementUtils.login("admin", "admin");
     DataAcquisitionProject project = UnitTestCreateDomainObjectUtils.buildDataAcquisitionProject();
     dataAcquisitionProjectRepository.save(project);
 

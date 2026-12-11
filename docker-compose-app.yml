@@ -1,9 +1,13 @@
 # start the app container with this compose configuration
-# you can build the app image by running:
-# mvn clean install
+# the app image local/dzhw/metadatamanagement:latest-local-minified is built by
+# mvn -Plocal-minified clean install
 # then run the following command to start the app with all
 # dependencies:
 # docker-compose -f docker-compose.yml -f docker-compose-app.yml up -d --build
+# ATTENTION: this setup is currently outdated: the local-minified profile references a
+# non-existing Angular build configuration, the Elasticsearch URI below lacks the
+# credentials (security is enabled in docker-compose.yml) and the DATACITE_* and
+# DARA_PID_* variables required by the local profile are missing.
 version: "3.1"
 services:
   app:
